@@ -52,8 +52,10 @@ newest verified checkpoint before using the `full-crawl-state` prerelease as a
 legacy fallback, then deploys only a complete staged index. Publication also
 refuses a staged site larger than 900 MiB, below the GitHub Pages 1 GiB limit.
 
-After each successful incomplete checkpoint, the workflow queues the next
-time-bounded invocation itself. The scheduled workflow is a recovery backstop.
+After an incomplete batch makes progress and saves a verified checkpoint, the
+workflow queues the next invocation. If the Hub stalls during cataloging, or
+a batch has pending inspections but makes no progress, it saves the checkpoint,
+reports itself as stalled, and waits for the next scheduled retry.
 
 The README badges show the current crawl state plus the latest durable count of
 known eligible repositories inspected and remaining. Zero remaining means

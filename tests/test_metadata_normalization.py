@@ -7,6 +7,7 @@ import httpx
 import pytest
 from huggingface_hub import HfApi
 from huggingface_hub.errors import RepositoryNotFoundError
+from pytest import MonkeyPatch
 
 from facehugger.errors import MetadataError, RepositoryUnavailableError
 from facehugger.indexer.metadata_sources import ModelInfoMetadataSource
@@ -46,6 +47,43 @@ def test_model_info_preserves_the_public_gate_state() -> None:
     source = ModelInfoMetadataSource(cast(HfApi, FakeApi(sibling, gated="auto")))
     inspected, _ = source.inspect_repo("owner/model", None)
     assert inspected.gated is True
+
+
+def test_model_info_reads_cataloged_legacy_id_rejected_by_sdk(monkeypatch: MonkeyPatch) -> None:
+    """A cataloged legacy namespace uses the same public metadata endpoint and hash contract."""
+    revision = "1" * 40
+
+    def serve_metadata(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "huggingface.co"
+        assert request.url.path == f"/api/models/-1/model/revision/{revision}"
+        assert request.url.params["blobs"] == "true"
+        return httpx.Response(
+            200,
+            json={
+                "id": "-1/model",
+                "sha": revision,
+                "gated": "auto",
+                "siblings": [
+                    {
+                        "rfilename": "model.safetensors",
+                        "size": 42,
+                        "lfs": {"sha256": "ab" * 32, "size": 42, "pointerSize": 120},
+                    },
+                ],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(serve_metadata)) as client:
+        monkeypatch.setattr(
+            "facehugger.indexer.metadata_sources.get_session", lambda: client, raising=False
+        )
+        source = ModelInfoMetadataSource(HfApi(endpoint="https://huggingface.co", token=False))
+        inspected, _ = source.inspect_repo("-1/model", revision)
+        assert inspected.revision == revision
+        assert inspected.gated is True
+        assert inspected.files[0].content_sha256 == bytes.fromhex("ab" * 32)
+        with pytest.raises(MetadataError):
+            source.inspect_repo("../model", revision)
 
 
 def test_model_info_rejects_invalid_lfs_sha256() -> None:

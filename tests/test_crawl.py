@@ -59,6 +59,49 @@ def test_compilation_failure_keeps_inspection_progress_report_current(
     assert report["published"] is False
 
 
+def test_inspection_without_progress_waits_for_scheduled_retry(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A retained inspection error does not immediately queue another identical batch."""
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "artifacts.toml").write_text("[artifacts]\nextensions = ['.bin']\n")
+    (tmp_path / ".facehugger").mkdir()
+    state = IndexState(tmp_path / ".facehugger" / "full.sqlite")
+    try:
+        generation = state.start_catalog_generation()
+        state.record_catalog_repo(
+            CatalogRepo("owner/model", "1" * 40, None, 1, False, False, ("model.bin",)),
+            eligible=True,
+            generation=generation,
+        )
+        state.finish_catalog_generation(generation)
+    finally:
+        state.close()
+
+    class FailingHubApi:
+        """Simulate a metadata failure without making a network request."""
+
+        def model_info(self, *args: object, **kwargs: object) -> SimpleNamespace:
+            raise RuntimeError("model metadata unavailable")
+
+    def create_test_api(_: str) -> FailingHubApi:
+        return FailingHubApi()
+
+    def skip_configuration(*_: object) -> None:
+        """Keep the test independent of process-wide Hub HTTP state."""
+
+    monkeypatch.setattr("facehugger.indexer.crawl.create_hub_api", create_test_api)
+    monkeypatch.setattr("facehugger.indexer.crawl.configure_hub_http", skip_configuration)
+
+    progress = run_full_crawl(root=tmp_path, token="test", version="inspection-stalled")
+    assert progress.pending_repositories == 1
+    assert progress.next_invocation_ready is False
+    assert progress.as_dict()["inspection_stalled"] is True
+    assert progress.published is False
+    badge = json.loads((tmp_path / "reports" / "full-crawl-status-badge.json").read_text())
+    assert badge["message"] == "stalled"
+
+
 def test_full_crawl_publishes_after_a_gate_change_since_cataloging(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:

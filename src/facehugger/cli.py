@@ -53,7 +53,9 @@ def main() -> int:
     )
     crawl_status = commands.add_parser("crawl-status")
     crawl_status.add_argument("--root", type=Path, default=Path.cwd())
-    crawl_status.add_argument("--status", choices=("failed", "idle", "running"), required=True)
+    crawl_status.add_argument(
+        "--status", choices=("failed", "idle", "running", "stalled"), required=True
+    )
     measure_pages = commands.add_parser("measure-pages")
     measure_pages.add_argument("--report", type=Path, default=Path("reports/proof.json"))
     measure_pages.add_argument("--pages-url", required=True)

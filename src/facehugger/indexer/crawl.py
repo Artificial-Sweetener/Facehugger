@@ -43,11 +43,12 @@ class CrawlProgress:
     indexed_repositories: int
     pending_repositories: int
     published: bool
+    inspection_stalled: bool = False
 
     @property
     def next_invocation_ready(self) -> bool:
         """Return whether a completed invocation can immediately continue the crawl."""
-        return not self.published and not self.catalog_stalled
+        return not (self.published or self.catalog_stalled or self.inspection_stalled)
 
     def as_dict(self) -> dict[str, int | bool]:
         """Return a stable JSON-safe progress record."""
@@ -58,6 +59,7 @@ class CrawlProgress:
             "catalog_stalled": self.catalog_stalled,
             "cataloged_repositories": self.cataloged_repositories,
             "inspections": self.inspections,
+            "inspection_stalled": self.inspection_stalled,
             "eligible_repositories": self.eligible_repositories,
             "indexed_repositories": self.indexed_repositories,
             "pending_repositories": self.pending_repositories,
@@ -102,6 +104,7 @@ def run_full_crawl(
             )
         else:
             catalog_stalled = False
+        pending_before = None if catalog_page_count else state.pending_repository_count()
         inspections = 0
         if has_baseline or state.catalog_generation_complete():
             inspections = _inspect_pending(state, api, extensions, deadline)
@@ -118,6 +121,7 @@ def run_full_crawl(
             indexed_repositories=state.indexed_repository_count(),
             pending_repositories=pending,
             published=False,
+            inspection_stalled=pending_before is not None and pending >= max(1, pending_before),
         )
         write_full_crawl_report(root, progress, metrics)
         if catalog_complete and not catalog_stalled and pending == 0:
@@ -125,7 +129,9 @@ def run_full_crawl(
             _compile_staged_site(state, root, version)
             progress = replace(progress, published=True)
             write_full_crawl_report(root, progress, metrics)
-        write_full_crawl_status_badge(root, "idle")
+        write_full_crawl_status_badge(
+            root, "stalled" if progress.catalog_stalled or progress.inspection_stalled else "idle"
+        )
         return progress
     finally:
         catalog_client.close()

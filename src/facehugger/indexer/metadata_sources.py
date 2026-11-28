@@ -1,11 +1,13 @@
 """Hugging Face metadata adapters with normalized exact-hash semantics."""
 
 from dataclasses import dataclass
+from re import fullmatch
 from time import perf_counter
 from typing import Literal, Protocol
+from urllib.parse import quote
 
-from huggingface_hub import HfApi
-from huggingface_hub.errors import RepositoryNotFoundError, RevisionNotFoundError
+from huggingface_hub import HfApi, ModelInfo, get_session, hf_raise_for_status
+from huggingface_hub.errors import HFValidationError, RepositoryNotFoundError, RevisionNotFoundError
 from huggingface_hub.hf_api import RepoFile
 
 from facehugger.errors import MetadataError, RepositoryUnavailableError
@@ -52,13 +54,7 @@ class ModelInfoMetadataSource:
         """Read public file metadata from the model-info endpoint."""
         started = perf_counter()
         try:
-            info = self.api.model_info(
-                repo_id,
-                revision=revision,
-                files_metadata=True,
-                timeout=self.timeout_seconds,
-                token=None,
-            )
+            info = self._read_model_info(repo_id, revision)
         except (RepositoryNotFoundError, RevisionNotFoundError) as error:
             raise RepositoryUnavailableError(
                 f"Model repository or revision is unavailable for {repo_id}."
@@ -77,6 +73,46 @@ class ModelInfoMetadataSource:
             isinstance(getattr(info, "gated", False), str),
             started,
         )
+
+    def _read_model_info(self, repo_id: str, revision: str | None) -> ModelInfo:
+        """Read the same endpoint directly when the SDK rejects a legacy repository ID."""
+        try:
+            return self.api.model_info(
+                repo_id,
+                revision=revision,
+                files_metadata=True,
+                timeout=self.timeout_seconds,
+                token=None,
+            )
+        except HFValidationError as error:
+            parts = repo_id.split("/")
+            if (
+                len(parts) > 2
+                or any(
+                    part in {".", ".."} or fullmatch(r"[A-Za-z0-9_.-]{1,96}", part) is None
+                    for part in parts
+                )
+                or revision in {"", ".", ".."}
+            ):
+                raise MetadataError(
+                    "Hub metadata request included an unsafe model path."
+                ) from error
+        url = f"{self.api.endpoint.rstrip('/')}/api/models/{repo_id}"
+        if revision is not None:
+            url += f"/revision/{quote(revision, safe='')}"
+        headers = {
+            "User-Agent": "facehugger/0.0.0 (+https://github.com/Artificial-Sweetener/Facehugger)"
+        }
+        if isinstance(self.api.token, str):
+            headers["Authorization"] = f"Bearer {self.api.token}"
+        response = get_session().get(
+            url,
+            headers=headers,
+            params={"blobs": "true"},
+            timeout=self.timeout_seconds,
+        )
+        hf_raise_for_status(response)
+        return ModelInfo(**response.json())
 
 
 class RepoTreeMetadataSource:
