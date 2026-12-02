@@ -63,6 +63,8 @@ there are no pending inspections in the recorded catalog; it does not measure
 live Hub coverage. The state badge updates when a
 batch starts, completes, or fails; the count badges update whenever a batch
 checkpoints verified state.
+Badge publishing is best-effort; a failed badge update does not block crawling
+or checkpoint publication.
 
 Publication failures retain the completed inspection counts and verified state,
 while the workflow reports failure rather than publishing an incomplete index.

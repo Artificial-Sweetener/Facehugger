@@ -121,6 +121,7 @@ jobs:
         run: uv run facehugger crawl-status --root . --status running
       - name: Publish README badge data
         if: always() && hashFiles('reports/full-crawl-*-badge.json') != ''
+        continue-on-error: true
         uses: ./.github/actions/publish-crawl-badges
         with:
           github-token: ${{ github.token }}
@@ -297,6 +298,7 @@ jobs:
           retry_github gh release upload full-crawl-state "${assets[@]}" --clobber
       - name: Publish completed README badge data
         if: always() && hashFiles('reports/full-crawl-*-badge.json') != ''
+        continue-on-error: true
         uses: ./.github/actions/publish-crawl-badges
         with:
           github-token: ${{ github.token }}

@@ -3,6 +3,17 @@
 from pathlib import Path
 
 
+def test_badge_publication_cannot_block_the_crawl() -> None:
+    """Failures writing the README badges do not stop required crawl steps."""
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github" / "workflows" / "crawl.yml"
+    ).read_text(encoding="utf-8")
+    optional_steps = [step for step in workflow.split("\n      - ") if "continue-on-error:" in step]
+    assert len(optional_steps) == 2
+    assert all("continue-on-error: true" in step for step in optional_steps)
+    assert all("uses: ./.github/actions/publish-crawl-badges" in step for step in optional_steps)
+
+
 def test_crawl_pipeline_propagates_failures_before_reading_outputs() -> None:
     """A failing crawler cannot be masked by tee or yield empty success outputs."""
     workflow = (
