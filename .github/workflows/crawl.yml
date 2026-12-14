@@ -196,6 +196,7 @@ jobs:
       - id: checkpoint
         name: Publish immutable crawler checkpoint
         if: always() && steps.package_state.outputs.ready == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           CHECKPOINT_TAG: ${{ steps.package_state.outputs.checkpoint_tag }}
@@ -216,7 +217,7 @@ jobs:
 
           checkpoint_is_verified() {
             local verification_directory
-            verification_directory="$(mktemp --directory)"
+            verification_directory="$(mktemp --directory)" || return 1
             trap 'rm --recursive --force "$verification_directory"' RETURN
             gh release download "$CHECKPOINT_TAG" --pattern full.sqlite.zst.parts.json --dir "$verification_directory" --clobber || return 1
             jq --exit-status '
@@ -232,12 +233,12 @@ jobs:
             done < <(jq --raw-output '.parts[] | [.name, .sha256] | @tsv' "$verification_directory/full.sqlite.zst.parts.json")
             jq --raw-output '.parts[].name' "$verification_directory/full.sqlite.zst.parts.json" \
               | while IFS= read -r part; do cat "$verification_directory/$part"; done \
-              > "$verification_directory/full.sqlite.zst"
+              > "$verification_directory/full.sqlite.zst" || return 1
             printf '%s  %s\n' \
               "$(jq --raw-output '.sha256' "$verification_directory/full.sqlite.zst.parts.json")" \
               full.sqlite.zst | (cd "$verification_directory" && sha256sum --check --status -) || return 1
-            zstd --quiet --test "$verification_directory/full.sqlite.zst"
-            zstd --quiet --decompress --force "$verification_directory/full.sqlite.zst" -o "$verification_directory/full.sqlite"
+            zstd --quiet --test "$verification_directory/full.sqlite.zst" || return 1
+            zstd --quiet --decompress --force "$verification_directory/full.sqlite.zst" -o "$verification_directory/full.sqlite" || return 1
             test "$(sqlite3 "$verification_directory/full.sqlite" 'PRAGMA integrity_check;')" = "ok"
           }
 
@@ -255,7 +256,7 @@ jobs:
           }
 
           retry_github create_checkpoint
-          checkpoint_is_verified
+          retry_github checkpoint_is_verified
           echo "published=true" >> "$GITHUB_OUTPUT"
       - name: Retain recent immutable crawler checkpoints
         if: always() && steps.checkpoint.outputs.published == 'true'

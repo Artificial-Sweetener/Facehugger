@@ -59,3 +59,21 @@ def test_full_crawl_chunks_state_and_reserves_publication_time() -> None:
     assert '"${assets[@]}"' in workflow
     assert "full.sqlite.zst.part-*" in workflow
     assert "steps.crawl_budget.outputs.minutes" in workflow
+
+
+def test_checkpoint_verification_retries_before_publication_is_confirmed() -> None:
+    """A dropped download is retried without masking archive validation failures."""
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github" / "workflows" / "crawl.yml"
+    ).read_text(encoding="utf-8")
+    step = workflow.split("      - id: checkpoint\n", 1)[1].split("      - name:", 1)[0]
+    assert "shell: bash" in step
+    assert step.index("retry_github create_checkpoint") < step.index(
+        "retry_github checkpoint_is_verified"
+    )
+    assert step.index("retry_github checkpoint_is_verified") < step.index('echo "published=true"')
+    verification = step.split("checkpoint_is_verified() {", 1)[1]
+    verification = verification.split("create_checkpoint() {", 1)[0]
+    zstd_checks = [line for line in verification.splitlines() if "zstd --quiet --" in line]
+    assert len(zstd_checks) == 2
+    assert all(line.endswith("|| return 1") for line in zstd_checks)
